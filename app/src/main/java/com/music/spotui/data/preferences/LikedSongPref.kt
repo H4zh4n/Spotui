@@ -33,10 +33,11 @@ fun getLikedSongIds(context: Context): Set<Int> {
 fun getSongsByIds(songIds: Set<Int>, songs: List<SongsModel>): List<SongsModel> {
     return songs.filter { song -> song.id in songIds }
 }
+
 private const val LIKED_SONG_CACHE_PREF = "LikedSongCache"
 
 /** Full song object as stored in the liked-song cache and in backup v2. */
-fun SongsModel.toLikedSongJson(): JSONObject = JSONObject().apply {
+fun SongsModel.toJsonObject(): JSONObject = JSONObject().apply {
     put("id", id)
     put("title", title)
     put("album", album)
@@ -49,7 +50,7 @@ fun SongsModel.toLikedSongJson(): JSONObject = JSONObject().apply {
     put("artistIds", artistIds)
 }
 
-fun parseLikedSongJson(o: JSONObject): SongsModel? = runCatching {
+fun parseSongFromObj(o: JSONObject): SongsModel? = runCatching {
     SongsModel(
         id = o.getInt("id"),
         title = o.getString("title"),
@@ -68,13 +69,13 @@ fun parseLikedSongJson(o: JSONObject): SongsModel? = runCatching {
 fun saveLikedSong(context: Context, song: SongsModel) {
     addLikedSongId(context, song.id.toString())
     context.getSharedPreferences(LIKED_SONG_CACHE_PREF, Context.MODE_PRIVATE)
-        .edit().putString(song.id.toString(), song.toLikedSongJson().toString()).apply()
+        .edit().putString(song.id.toString(), song.toJsonObject().toString()).apply()
 }
 
 fun saveLikedSongs(context: Context, songs: List<SongsModel>) {
     songs.forEach { addLikedSongId(context, it.id.toString()) }
     val editor = context.getSharedPreferences(LIKED_SONG_CACHE_PREF, Context.MODE_PRIVATE).edit()
-    songs.forEach { editor.putString(it.id.toString(), it.toLikedSongJson().toString()) }
+    songs.forEach { editor.putString(it.id.toString(), it.toJsonObject().toString()) }
     editor.apply()
 }
 
@@ -83,7 +84,7 @@ fun getLikedSongCache(context: Context): Map<Int, SongsModel> {
     val prefs = context.getSharedPreferences(LIKED_SONG_CACHE_PREF, Context.MODE_PRIVATE)
     return prefs.all.entries.mapNotNull { (key, value) ->
         val id = key.toIntOrNull() ?: return@mapNotNull null
-        val song = (value as? String)?.let { runCatching { parseLikedSongJson(JSONObject(it)) }.getOrNull() }
+        val song = (value as? String)?.let { runCatching { parseSongFromObj(JSONObject(it)) }.getOrNull() }
             ?: return@mapNotNull null
         id to song
     }.toMap()

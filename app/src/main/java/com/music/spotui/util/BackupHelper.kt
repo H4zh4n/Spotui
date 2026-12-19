@@ -16,15 +16,14 @@ import com.music.spotui.data.preferences.getCrossfadeMs
 import com.music.spotui.data.preferences.getDownloadQuality
 import com.music.spotui.data.preferences.getLikedSongCache
 import com.music.spotui.data.preferences.getLikedSongIds
-import com.music.spotui.data.preferences.parseLikedSongJson
-import com.music.spotui.data.preferences.saveLikedSong
-import com.music.spotui.data.preferences.toLikedSongJson
 import com.music.spotui.data.preferences.getUpdateRepoUrl
 import com.music.spotui.data.preferences.getWifiQuality
 import com.music.spotui.data.preferences.isAutoPlayEnabled
 import com.music.spotui.data.preferences.isCrossfadeDjMode
 import com.music.spotui.data.preferences.isLibraryGridView
 import com.music.spotui.data.preferences.isVideoFallbackEnabled
+import com.music.spotui.data.preferences.parseSongFromObj
+import com.music.spotui.data.preferences.saveLikedSong
 import com.music.spotui.data.preferences.setAutoPlayEnabled
 import com.music.spotui.data.preferences.setCellularQuality
 import com.music.spotui.data.preferences.setCrossfadeDjMode
@@ -34,6 +33,7 @@ import com.music.spotui.data.preferences.setLibraryGridView
 import com.music.spotui.data.preferences.setUpdateRepoUrl
 import com.music.spotui.data.preferences.setVideoFallbackEnabled
 import com.music.spotui.data.preferences.setWifiQuality
+import com.music.spotui.data.preferences.toJsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -89,7 +89,7 @@ object BackupHelper {
                 val likedCache = getLikedSongCache(context)
                 getLikedSongIds(context).forEach { id ->
                     val cached = likedCache[id]
-                    if (cached != null) likedArray.put(cached.toLikedSongJson())
+                    if (cached != null) likedArray.put(cached.toJsonObject())
                     else likedArray.put(id)
                 }
                 put("likedSongs", likedArray)
@@ -249,7 +249,7 @@ object BackupHelper {
                 for (i in 0 until arr.length()) {
                     val entry = arr.optJSONObject(i)
                     if (entry != null) {
-                        parseLikedSongJson(entry)?.let { song ->
+                        parseSongFromObj(entry)?.let { song ->
                             saveLikedSong(context, song)
                             restoredLiked++
                         }
