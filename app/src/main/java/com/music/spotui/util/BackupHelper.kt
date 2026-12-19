@@ -14,7 +14,11 @@ import com.music.spotui.data.preferences.addLikedSongId
 import com.music.spotui.data.preferences.getCellularQuality
 import com.music.spotui.data.preferences.getCrossfadeMs
 import com.music.spotui.data.preferences.getDownloadQuality
+import com.music.spotui.data.preferences.getLikedSongCache
 import com.music.spotui.data.preferences.getLikedSongIds
+import com.music.spotui.data.preferences.parseLikedSongJson
+import com.music.spotui.data.preferences.saveLikedSong
+import com.music.spotui.data.preferences.toLikedSongJson
 import com.music.spotui.data.preferences.getUpdateRepoUrl
 import com.music.spotui.data.preferences.getWifiQuality
 import com.music.spotui.data.preferences.isAutoPlayEnabled
@@ -45,7 +49,7 @@ object BackupHelper {
     fun createBackupJson(context: Context): String {
         val root = JSONObject().apply {
             put("app", "spotui")
-            put("version", 1)
+            put("version", 2)
             put("type", "spotui_backup")
             put("timestamp", System.currentTimeMillis())
 
@@ -79,9 +83,15 @@ object BackupHelper {
                 }
                 put("localPlaylists", playlistsArray)
 
-                // 2. Liked Songs
+                // 2. Liked Songs: full objects when cached, bare id otherwise
+                // so nothing is lost for songs liked before the cache existed.
                 val likedArray = JSONArray()
-                getLikedSongIds(context).forEach { likedArray.put(it) }
+                val likedCache = getLikedSongCache(context)
+                getLikedSongIds(context).forEach { id ->
+                    val cached = likedCache[id]
+                    if (cached != null) likedArray.put(cached.toLikedSongJson())
+                    else likedArray.put(id)
+                }
                 put("likedSongs", likedArray)
 
                 // 3. Settings
@@ -232,12 +242,21 @@ object BackupHelper {
                 }
             }
 
-            // 2. Restore Liked Songs
+            // 2. Restore Liked Songs. Backup v2 entries are full song
+            // objects; v1 entries are bare local ids. Accept both.
             if (data.has("likedSongs")) {
                 val arr = data.getJSONArray("likedSongs")
                 for (i in 0 until arr.length()) {
-                    addLikedSongId(context, arr.getInt(i).toString())
-                    restoredLiked++
+                    val entry = arr.optJSONObject(i)
+                    if (entry != null) {
+                        parseLikedSongJson(entry)?.let { song ->
+                            saveLikedSong(context, song)
+                            restoredLiked++
+                        }
+                    } else {
+                        addLikedSongId(context, arr.getInt(i).toString())
+                        restoredLiked++
+                    }
                 }
             }
 

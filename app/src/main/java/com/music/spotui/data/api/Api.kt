@@ -914,7 +914,7 @@ class Api @Inject constructor(
                 val models = first.items.map { it.track.toSongModel() }.toMutableList()
                 // Seed the local like registry so hearts/menus show these as liked
                 // and unliking them can be mirrored back to Spotify.
-                models.forEach { com.music.spotui.data.preferences.addLikedSongId(context, it.id.toString()) }
+                com.music.spotui.data.preferences.saveLikedSongs(context, models)
                 // First page immediately, then page through the whole library.
                 emit(Response.Success(models.toList()))
                 var offset = first.items.size
@@ -922,7 +922,7 @@ class Api @Inject constructor(
                     val page = Spotify.likedSongs(limit = 50, offset = offset).getOrNull() ?: break
                     if (page.items.isEmpty()) break
                     val pageModels = page.items.map { it.track.toSongModel() }
-                    pageModels.forEach { com.music.spotui.data.preferences.addLikedSongId(context, it.id.toString()) }
+                    com.music.spotui.data.preferences.saveLikedSongs(context, pageModels)
                     models += pageModels
                     offset += page.items.size
                     emit(Response.Success(models.toList()))
