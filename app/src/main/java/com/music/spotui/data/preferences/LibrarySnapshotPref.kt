@@ -41,7 +41,6 @@ object LibrarySnapshotPref {
     private const val KEY_ALBUMS = "savedAlbums"
     private const val KEY_ARTISTS = "followedArtists"
     private const val KEY_REDOWNLOAD = "redownloadSongs"
-    private const val KEY_LOCAL_FILES = "localFilesMetadata"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -253,45 +252,5 @@ object LibrarySnapshotPref {
         val arr = JSONArray()
         merged.forEach { arr.put(it.toJsonObject()) }
         prefs(context).edit().putString(KEY_REDOWNLOAD, arr.toString()).apply()
-    }
-
-    // ── Local-file metadata (re-import list; content URIs are device-specific) ──
-
-    fun getLocalFilesMetadata(context: Context): List<LocalTrack> {
-        val raw = prefs(context).getString(KEY_LOCAL_FILES, null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
-                val o = arr.getJSONObject(i)
-                LocalTrack(
-                    id = o.optInt("id"),
-                    uri = "",
-                    title = o.optString("title"),
-                    artist = o.optString("artist"),
-                    album = o.optString("album"),
-                    durationMs = o.optInt("durationMs"),
-                    coverUri = o.optString("coverUri"),
-                )
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    fun mergeLocalFilesMetadata(context: Context, tracks: List<LocalTrack>) {
-        if (tracks.isEmpty()) return
-        val merged = (getLocalFilesMetadata(context) + tracks)
-            .distinctBy { "${it.title.lowercase()}|${it.artist.lowercase()}|${it.durationMs}" }
-        val arr = JSONArray()
-        merged.forEach { track ->
-            arr.put(JSONObject().apply {
-                put("id", track.id)
-                put("title", track.title)
-                put("artist", track.artist)
-                put("album", track.album)
-                put("durationMs", track.durationMs)
-                put("coverUri", track.coverUri)
-                put("reimportNeeded", true)
-            })
-        }
-        prefs(context).edit().putString(KEY_LOCAL_FILES, arr.toString()).apply()
     }
 }

@@ -11,9 +11,7 @@ import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.preferences.BackupPref
 import com.music.spotui.data.preferences.FollowedArtistSnapshot
-import com.music.spotui.data.preferences.HistoryEntry
 import com.music.spotui.data.preferences.LibrarySnapshotPref
-import com.music.spotui.data.preferences.LocalTrack
 import com.music.spotui.data.preferences.OfflineCollectionsPref
 import com.music.spotui.data.preferences.SavedAlbumSnapshot
 import com.music.spotui.data.preferences.SpotifyPlaylistSnapshot
@@ -30,15 +28,12 @@ import com.music.spotui.data.preferences.getFollowedArtistNames
 import com.music.spotui.data.preferences.getDownloadQuality
 import com.music.spotui.data.preferences.getLikedSongCache
 import com.music.spotui.data.preferences.getLikedSongIds
-import com.music.spotui.data.preferences.getListeningHistory
-import com.music.spotui.data.preferences.getLocalTracks
 import com.music.spotui.data.preferences.getUpdateRepoUrl
 import com.music.spotui.data.preferences.getWifiQuality
 import com.music.spotui.data.preferences.isAutoPlayEnabled
 import com.music.spotui.data.preferences.isCrossfadeDjMode
 import com.music.spotui.data.preferences.isLibraryGridView
 import com.music.spotui.data.preferences.isVideoFallbackEnabled
-import com.music.spotui.data.preferences.mergeListeningHistory
 import com.music.spotui.data.preferences.parseSongFromObj
 import com.music.spotui.data.preferences.saveLikedSong
 import com.music.spotui.data.preferences.setAutoPlayEnabled
@@ -185,38 +180,7 @@ object BackupHelper {
                 }
                 put("offlineCollections", offlineArray)
 
-                // 5. Listening history (local stats log).
-                val historyArray = JSONArray()
-                getListeningHistory(context).forEach { entry ->
-                    historyArray.put(JSONObject().apply {
-                        put("ts", entry.ts)
-                        put("songId", entry.songId)
-                        put("title", entry.title)
-                        put("singer", entry.singer)
-                        put("album", entry.album)
-                        put("image", entry.image)
-                        put("url", entry.url)
-                    })
-                }
-                put("listeningHistory", historyArray)
-
-                // 6. Local files: metadata only. Content URIs and permissions
-                // are device-specific, so restore is a re-import list.
-                val localFilesArray = JSONArray()
-                getLocalTracks(context).forEach { track ->
-                    localFilesArray.put(JSONObject().apply {
-                        put("id", track.id)
-                        put("title", track.title)
-                        put("artist", track.artist)
-                        put("album", track.album)
-                        put("durationMs", track.durationMs)
-                        put("coverUri", track.coverUri)
-                        put("reimportNeeded", true)
-                    })
-                }
-                put("localFiles", localFilesArray)
-
-                // 7. Settings
+                // 5. Settings
                 val settingsObj = JSONObject().apply {
                     put("wifiQuality", getWifiQuality(context).name)
                     put("cellularQuality", getCellularQuality(context).name)
@@ -533,49 +497,7 @@ object BackupHelper {
                 }
             }
 
-            // 5. Listening history merges without duplicates.
-            if (data.has("listeningHistory")) {
-                val arr = data.getJSONArray("listeningHistory")
-                val entries = mutableListOf<HistoryEntry>()
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    entries.add(
-                        HistoryEntry(
-                            ts = o.optLong("ts"),
-                            songId = o.optInt("songId", -1),
-                            title = o.optString("title"),
-                            singer = o.optString("singer"),
-                            album = o.optString("album"),
-                            image = o.optString("image"),
-                            url = o.optString("url"),
-                        )
-                    )
-                }
-                mergeListeningHistory(context, entries)
-            }
-
-            // 6. Local files restore as metadata only, for re-import.
-            if (data.has("localFiles")) {
-                val arr = data.getJSONArray("localFiles")
-                val tracks = mutableListOf<LocalTrack>()
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    tracks.add(
-                        LocalTrack(
-                            id = o.optInt("id"),
-                            uri = "",
-                            title = o.optString("title"),
-                            artist = o.optString("artist"),
-                            album = o.optString("album"),
-                            durationMs = o.optInt("durationMs"),
-                            coverUri = o.optString("coverUri"),
-                        )
-                    )
-                }
-                LibrarySnapshotPref.mergeLocalFilesMetadata(context, tracks)
-            }
-
-            // 7. Restore Settings
+            // 5. Restore Settings
             if (data.has("settings")) {
                 val s = data.getJSONObject("settings")
                 if (s.has("wifiQuality")) runCatching { setWifiQuality(context, StreamQuality.valueOf(s.getString("wifiQuality"))) }
