@@ -29,6 +29,33 @@ object SpotifySync {
     fun setArtistFollowed(context: Context, artistId: String, followed: Boolean) =
         setSaved(context, artistId, "spotify:artist:$artistId", followed)
 
+    fun setPlaylistFollowed(context: Context, playlistId: String, followed: Boolean) =
+        setSaved(context, playlistId, "spotify:playlist:$playlistId", followed)
+
+    /**
+     * Re-follow/save restored library items (playlist/album/artist URIs) on the
+     * logged-in Spotify account, in batches. Fire-and-forget like the rest of
+     * this object: the local restore already succeeded, and items that cannot
+     * be followed (private, deleted, different account) are logged, not fatal.
+     */
+    fun restoreLibraryItems(context: Context, uris: List<String>) {
+        val clean = uris.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) return
+        val app = context.applicationContext
+        scope.launch {
+            if (!SpotifyTokenProvider.ensureToken(app)) {
+                Log.w(TAG, "no token — skipped restoring ${clean.size} library items")
+                return@launch
+            }
+            clean.chunked(50).forEach { batch ->
+                Spotify.addToLibrary(batch).fold(
+                    onSuccess = { Log.d(TAG, "restored ${batch.size} library items") },
+                    onFailure = { Log.w(TAG, "failed restoring ${batch.size} library items", it) },
+                )
+            }
+        }
+    }
+
     private fun setSaved(context: Context, id: String, uri: String, saved: Boolean) {
         if (id.isBlank()) return
         val app = context.applicationContext

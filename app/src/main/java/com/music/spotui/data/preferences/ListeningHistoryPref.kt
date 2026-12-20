@@ -62,6 +62,16 @@ fun removeListeningHistory(context: Context, entry: HistoryEntry) {
     save(context, getListeningHistory(context).filterNot { it.ts == entry.ts && it.songId == entry.songId })
 }
 
+/** Merge restored entries, de-duplicating by timestamp + song id, newest first. */
+fun mergeListeningHistory(context: Context, restored: List<HistoryEntry>) {
+    if (restored.isEmpty()) return
+    val merged = (getListeningHistory(context) + restored)
+        .distinctBy { it.ts to it.songId }
+        .sortedByDescending { it.ts }
+        .take(MAX_ENTRIES)
+    save(context, merged)
+}
+
 fun clearListeningHistory(context: Context) {
     context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove(KEY).apply()
 }
