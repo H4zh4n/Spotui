@@ -105,6 +105,13 @@ object OfflineCollectionsPref {
         }
     }
 
+    /** Every saved collection, including ones whose songs are not downloaded
+     *  right now (backup export; restore must not fake downloaded state). */
+    fun getAllOfflineCollections(context: Context): List<OfflineCollection> {
+        val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        return prefs.all.values.mapNotNull { (it as? String)?.let { parseCollection(it) } }
+    }
+
     fun clearAll(context: Context) {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().clear().apply()
     }

@@ -21,3 +21,10 @@ fun removeFollowedArtist(context: Context, artistId: String) {
 fun isArtistFollowed(context: Context, artistId: String): Boolean =
     artistId.isNotBlank() &&
         context.getSharedPreferences("FollowedArtists", Context.MODE_PRIVATE).contains(artistId)
+
+/** Locally recorded followed artists: Spotify artist id -> name. */
+fun getFollowedArtistNames(context: Context): Map<String, String> =
+    context.getSharedPreferences("FollowedArtists", Context.MODE_PRIVATE)
+        .all.entries.mapNotNull { (id, name) ->
+            (name as? String)?.let { id to it }
+        }.toMap()

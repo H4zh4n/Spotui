@@ -40,6 +40,13 @@ class Api @Inject constructor(
 ) {
     private fun stableId(key: String): Int = key.hashCode() and 0x7fffffff
 
+    /** Keep the backup library snapshot's track list for [playlistId] current. */
+    private fun seedPlaylistSnapshot(playlistId: String, songs: List<SongsModel>) {
+        if (playlistId.isBlank() || playlistId.startsWith("local_pl_")) return
+        com.music.spotui.data.preferences.LibrarySnapshotPref
+            .saveSpotifyPlaylistSongs(context, playlistId, songs)
+    }
+
     /**
      * Process-level cache for the Home feeds. The Home ViewModel is recreated on
      * every navigation back to Home and would otherwise re-hit the network each
@@ -56,6 +63,8 @@ class Api @Inject constructor(
         @Volatile var artists: List<ArtistsModel>? = null
         @Volatile var home: HomeFeedModel? = null
         @Volatile var library: List<com.music.spotui.data.entity.LibraryEntry>? = null
+        /** Logged-in Spotify user id, for telling owned playlists from followed. */
+        @Volatile var userId: String? = null
 
         private val playlistSongsCache = java.util.concurrent.ConcurrentHashMap<String, List<SongsModel>>()
         private val playlistDetailCache = java.util.concurrent.ConcurrentHashMap<String, AlbumsModel>()
@@ -83,7 +92,7 @@ class Api @Inject constructor(
 
         /** Drop all cached feeds (e.g. on logout / account switch). */
         fun clear() {
-            albums = null; artists = null; home = null; library = null
+            albums = null; artists = null; home = null; library = null; userId = null
             playlistSongsCache.clear()
             playlistDetailCache.clear()
         }
@@ -151,7 +160,23 @@ class Api @Inject constructor(
         if (!SpotifyTokenProvider.ensureToken(context)) return emptyList()
         return fetchAllPages { offset -> Spotify.myArtists(limit = 50, offset = offset) }
             .map { it.toArtistModel() }
-            .also { if (it.isEmpty()) Log.d("Api", "getFollowedArtists: none") }
+            .also { artists ->
+                if (artists.isEmpty()) Log.d("Api", "getFollowedArtists: none")
+                // Seed the backup snapshot with real artist ids, including
+                // artists followed outside Spotui.
+                com.music.spotui.data.preferences.LibrarySnapshotPref
+                    .saveFollowedArtistMetadata(
+                        context,
+                        artists.filter { it.id.isNotBlank() }.map {
+                            com.music.spotui.data.preferences.FollowedArtistSnapshot(
+                                id = it.id, name = it.name, coverUri = it.coverUri,
+                            )
+                        },
+                    )
+                artists.forEach {
+                    com.music.spotui.data.preferences.addFollowedArtist(context, it.id, it.name)
+                }
+            }
     }
 
     suspend fun getArtists(): Flow<Response<List<ArtistsModel>>> = flow {
@@ -683,6 +708,7 @@ class Api @Inject constructor(
         }
 
         if (cached != null && cached.size == total) {
+            seedPlaylistSnapshot(clean, cached)
             return@flow
         }
 
@@ -698,12 +724,14 @@ class Api @Inject constructor(
                 emit(Response.Success(songs.toList()))
             }
             HomeCache.setPlaylistSongs(clean, songs.toList())
+            seedPlaylistSnapshot(clean, songs.toList())
         } else {
             if (total <= 100) {
                 val pageResult = Spotify.playlistTracks(clean, limit = 100, offset = 0)
                 if (pageResult.isSuccess) {
                     val songs = pageResult.getOrThrow().items.mapNotNull { it.track?.toSongModel() }
                     HomeCache.setPlaylistSongs(clean, songs)
+                    seedPlaylistSnapshot(clean, songs)
                     emit(Response.Success(songs))
                 } else if (cached == null) {
                     emit(Response.Error(pageResult.exceptionOrNull()?.message ?: "error"))
@@ -722,6 +750,7 @@ class Api @Inject constructor(
                     offset -= 100
                 }
                 HomeCache.setPlaylistSongs(clean, songs.toList())
+                seedPlaylistSnapshot(clean, songs.toList())
             }
         }
     }
@@ -820,7 +849,26 @@ class Api @Inject constructor(
             }
             return@flow
         }
-        val albums = fetchAllPages { offset -> Spotify.myAlbums(limit = 50, offset = offset) }.map { a ->
+        val albumItems = fetchAllPages { offset -> Spotify.myAlbums(limit = 50, offset = offset) }
+        // Seed the backup snapshot with real Spotify album ids (the local
+        // LikedAlbums record only holds integer hash ids).
+        com.music.spotui.data.preferences.LibrarySnapshotPref.saveSavedAlbumMetadata(
+            context,
+            albumItems.filter { it.id.isNotBlank() }.map { a ->
+                com.music.spotui.data.preferences.SavedAlbumSnapshot(
+                    id = a.id,
+                    name = a.name,
+                    artists = a.artists.joinToString(", ") { it.name },
+                    coverUri = a.images.firstOrNull()?.url ?: "",
+                )
+            },
+        )
+        albumItems.forEach { a ->
+            com.music.spotui.data.preferences.addLikedAlbumId(
+                context, stableId("album:${a.id}").toString(),
+            )
+        }
+        val albums = albumItems.map { a ->
             com.music.spotui.data.entity.LibraryEntry(
                 spotifyId = a.id,
                 name = a.name,
@@ -830,7 +878,26 @@ class Api @Inject constructor(
                 artists = a.artists.joinToString(", ") { it.name },
             )
         }
-        val playlists = fetchAllPages { offset -> Spotify.myPlaylists(limit = 50, offset = offset) }.map { p ->
+        val playlistItems = fetchAllPages { offset -> Spotify.myPlaylists(limit = 50, offset = offset) }
+        if (HomeCache.userId == null && playlistItems.isNotEmpty()) {
+            HomeCache.userId = Spotify.me().getOrNull()?.id
+        }
+        // Seed the backup snapshot (metadata only here; track lists are added
+        // when a playlist is opened, keeping any snapshot already stored).
+        com.music.spotui.data.preferences.LibrarySnapshotPref.saveSpotifyPlaylistMetadata(
+            context,
+            playlistItems.filter { it.id.isNotBlank() }.map { p ->
+                com.music.spotui.data.preferences.SpotifyPlaylistSnapshot(
+                    id = p.id,
+                    name = p.name,
+                    owner = p.owner?.displayName ?: "",
+                    ownerId = p.owner?.id ?: "",
+                    coverUri = p.images.firstOrNull()?.url ?: "",
+                    owned = HomeCache.userId != null && p.owner?.id == HomeCache.userId,
+                )
+            },
+        )
+        val playlists = playlistItems.map { p ->
             com.music.spotui.data.entity.LibraryEntry(
                 spotifyId = p.id,
                 name = p.name,
@@ -914,7 +981,7 @@ class Api @Inject constructor(
                 val models = first.items.map { it.track.toSongModel() }.toMutableList()
                 // Seed the local like registry so hearts/menus show these as liked
                 // and unliking them can be mirrored back to Spotify.
-                models.forEach { com.music.spotui.data.preferences.addLikedSongId(context, it.id.toString()) }
+                com.music.spotui.data.preferences.saveLikedSongs(context, models)
                 // First page immediately, then page through the whole library.
                 emit(Response.Success(models.toList()))
                 var offset = first.items.size
@@ -922,7 +989,7 @@ class Api @Inject constructor(
                     val page = Spotify.likedSongs(limit = 50, offset = offset).getOrNull() ?: break
                     if (page.items.isEmpty()) break
                     val pageModels = page.items.map { it.track.toSongModel() }
-                    pageModels.forEach { com.music.spotui.data.preferences.addLikedSongId(context, it.id.toString()) }
+                    com.music.spotui.data.preferences.saveLikedSongs(context, pageModels)
                     models += pageModels
                     offset += page.items.size
                     emit(Response.Success(models.toList()))
