@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
@@ -55,6 +56,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +96,7 @@ import com.music.spotui.data.preferences.setPlaylistSort
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.viewmodel.PlaylistViewModel
+import kotlinx.coroutines.launch
 
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalGlideComposeApi::class, ExperimentalFoundationApi::class)
@@ -140,6 +143,20 @@ fun PlaylistScreen(navController: NavController, playlistId: String, playlistNam
         }
     }
     
+    val scope = rememberCoroutineScope()
+    var playlistLibraryState by remember(playlistId) {
+        mutableStateOf<com.music.spotui.data.api.SpotifySync.PlaylistLibraryState?>(null)
+    }
+    val isSpotifyPlaylist = !playlistId.startsWith("local_pl_") &&
+        playlistId != com.music.spotui.data.api.Api.HomeCache.LIKED_SONGS_ID &&
+        playlistId != com.music.spotui.data.api.Api.HomeCache.DOWNLOADS_ID
+    LaunchedEffect(playlistId) {
+        if (isSpotifyPlaylist) {
+            playlistLibraryState =
+                com.music.spotui.data.api.SpotifySync.playlistLibraryState(context, playlistId)
+        }
+    }
+
     var searchQuery by remember(playlistId) { mutableStateOf("") }
     var currentSort by remember(playlistId) { mutableStateOf(getPlaylistSortOption(context, playlistId)) }
     var isDescending by remember(playlistId) { mutableStateOf(isPlaylistSortDescending(context, playlistId)) }
@@ -480,6 +497,56 @@ fun PlaylistScreen(navController: NavController, playlistId: String, playlistNam
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f)
                                 ) {
+                                    if (isSpotifyPlaylist &&
+                                        playlistLibraryState != com.music.spotui.data.api.SpotifySync.PlaylistLibraryState.OWNED
+                                    ) {
+                                        val playlistSaved =
+                                            playlistLibraryState == com.music.spotui.data.api.SpotifySync.PlaylistLibraryState.SAVED
+                                        Icon(
+                                            imageVector = if (playlistSaved)
+                                                Icons.Default.CheckCircle else Icons.Default.AddCircleOutline,
+                                            tint = if (playlistSaved) Color(0xFF1ED760) else Color.White,
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                ) {
+                                                    val previousState = playlistLibraryState
+                                                    val saved = !playlistSaved
+                                                    playlistLibraryState = if (saved) {
+                                                        com.music.spotui.data.api.SpotifySync.PlaylistLibraryState.SAVED
+                                                    } else {
+                                                        com.music.spotui.data.api.SpotifySync.PlaylistLibraryState.NOT_SAVED
+                                                    }
+                                                    com.music.spotui.data.api.SpotifySync.setPlaylistFollowed(
+                                                        context,
+                                                        playlistId,
+                                                        saved,
+                                                    ) { ok ->
+                                                        scope.launch {
+                                                            if (ok) {
+                                                                snackbarMessage = if (saved) {
+                                                                    "Added to Your Library"
+                                                                } else {
+                                                                    "Removed from Your Library"
+                                                                }
+                                                            } else {
+                                                                playlistLibraryState = previousState
+                                                                snackbarMessage = "Couldn't update Your Library"
+                                                            }
+                                                            snackbarVisible = true
+                                                        }
+                                                    }
+                                                },
+                                            contentDescription = if (playlistSaved) {
+                                                "Remove playlist from Your Library"
+                                            } else {
+                                                "Add playlist to Your Library"
+                                            },
+                                        )
+                                        Spacer(modifier = Modifier.width(18.dp))
+                                    }
                                     if (songs.isNotEmpty()) {
                                         // Add all playlist tracks to the queue.
                                         Icon(
