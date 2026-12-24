@@ -11,9 +11,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Fire-and-forget mirroring of local library actions to the user's REAL Spotify
- * account (web-player token): liking a song, saving an album or following an
- * artist here shows up in Spotify itself. Failures are logged, never surfaced —
- * the local action already succeeded.
+ * account (web-player token): liking a song, saving an album, following an
+ * artist or saving a playlist here shows up in Spotify itself. Failures are
+ * logged, never surfaced — the local action already succeeded.
  */
 object SpotifySync {
 
@@ -29,20 +29,86 @@ object SpotifySync {
     fun setArtistFollowed(context: Context, artistId: String, followed: Boolean) =
         setSaved(context, artistId, "spotify:artist:$artistId", followed)
 
-    private fun setSaved(context: Context, id: String, uri: String, saved: Boolean) {
-        if (id.isBlank()) return
+    fun setPlaylistFollowed(
+        context: Context,
+        playlistId: String,
+        followed: Boolean,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        val cleanId = Api.HomeCache.cleanId(playlistId)
+        setSaved(context, cleanId, "spotify:playlist:$cleanId", followed, onDone)
+    }
+
+    enum class PlaylistLibraryState { SAVED, NOT_SAVED, OWNED, UNKNOWN }
+
+    /**
+     * Whether [playlistId] is already in the user's Spotify library. Playlists
+     * the user created are reported separately so the UI does not offer to
+     * remove (delete) them with the save toggle.
+     */
+    suspend fun playlistLibraryState(
+        context: Context,
+        playlistId: String,
+    ): PlaylistLibraryState {
+        val cleanId = Api.HomeCache.cleanId(playlistId)
+        if (cleanId.isBlank() || cleanId.startsWith("local_pl_")) {
+            return PlaylistLibraryState.UNKNOWN
+        }
+        if (!SpotifyTokenProvider.ensureToken(context.applicationContext)) {
+            return PlaylistLibraryState.UNKNOWN
+        }
+        var offset = 0
+        while (true) {
+            val page = Spotify.myPlaylists(limit = 50, offset = offset).getOrNull()
+                ?: return PlaylistLibraryState.UNKNOWN
+            val playlist = page.items.firstOrNull {
+                Api.HomeCache.cleanId(it.id) == cleanId ||
+                    Api.HomeCache.cleanId(it.uri.orEmpty()) == cleanId
+            }
+            if (playlist != null) {
+                val ownerId = playlist.owner?.id.orEmpty()
+                val userId = if (ownerId.isBlank()) "" else Spotify.me().getOrNull()?.id.orEmpty()
+                return if (ownerId.isNotBlank() && ownerId == userId) {
+                    PlaylistLibraryState.OWNED
+                } else {
+                    PlaylistLibraryState.SAVED
+                }
+            }
+            offset += page.items.size
+            if (page.items.isEmpty() || offset >= page.total) {
+                return PlaylistLibraryState.NOT_SAVED
+            }
+        }
+    }
+
+    private fun setSaved(
+        context: Context,
+        id: String,
+        uri: String,
+        saved: Boolean,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        if (id.isBlank()) { onDone(false); return }
         val app = context.applicationContext
         scope.launch {
             if (!SpotifyTokenProvider.ensureToken(app)) {
                 Log.w(TAG, "no token — skipped syncing $uri saved=$saved")
+                onDone(false)
                 return@launch
             }
             val result =
                 if (saved) Spotify.addToLibrary(listOf(uri))
                 else Spotify.removeFromLibrary(listOf(uri))
             result.fold(
-                onSuccess = { Log.d(TAG, "synced $uri saved=$saved") },
-                onFailure = { Log.w(TAG, "failed syncing $uri saved=$saved", it) },
+                onSuccess = {
+                    Log.d(TAG, "synced $uri saved=$saved")
+                    Api.HomeCache.library = null
+                    onDone(true)
+                },
+                onFailure = {
+                    Log.w(TAG, "failed syncing $uri saved=$saved", it)
+                    onDone(false)
+                },
             )
         }
     }
